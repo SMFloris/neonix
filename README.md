@@ -22,17 +22,38 @@ Home Manager module.
 }
 ```
 
-For example, in `nvim/after/lsp/clangd.lua` use
+## Language servers
 
-```lua
-return { cmd = { '${pkgs.clang-tools}/bin/clangd' } }
+List servers and formatters in `nvim/.packages`, one reference per line.
+
+```text
+${pkgs.pyright}
+${pkgs.nil}
+${pkgs.alejandra}
 ```
 
-You can also put one reference per line in `nvim/.packages`, use
-`ensureInstalled = [ "pkgs.nil" ];`, or supply extra package sets through
-`packageSets = { inherit pkgs; unstable = unstablePkgs; };`. Nested attributes
-such as `${pkgs.python3Packages.black}` work. Use `$${pkgs.hello}` to write a
-literal reference. Unknown roots are preserved.
+With Neovim 0.11+ and `nvim-lspconfig` loaded, enable Python and Nix support
+and use Alejandra for Nix formatting.
+
+```lua
+vim.lsp.config('nil_ls', {
+  settings = { ['nil'] = { formatting = { command = { 'alejandra' } } } },
+})
+vim.lsp.enable({ 'pyright', 'nil_ls' })
+```
+
+Neonix adds the executables to Neovim's PATH. To reference a binary directly,
+use its store path in Lua.
+
+```lua
+vim.lsp.config('clangd', { cmd = { '${pkgs.clang-tools}/bin/clangd' } })
+vim.lsp.enable('clangd')
+```
+
+Use `ensureInstalled = [ "pkgs.nil" ];` for extra tools or supply additional
+package sets with `packageSets = { inherit pkgs; unstable = unstablePkgs; };`.
+Nested attributes such as `${pkgs.python3Packages.black}` work. Use
+`$${pkgs.hello}` to write a literal reference. Unknown roots are preserved.
 
 Neonix scans text by suffix (`textExtensions`), including comments. It copies
 other regular files verbatim and rejects symlinks. Use `excludeNames` to skip
