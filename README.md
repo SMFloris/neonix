@@ -1,63 +1,65 @@
-# Neonix - easily manage your Neovim config in Nix
+# Neonix
 
-I was getting frustrated with the options for managing Neovim config in Nix. It seemed that you either had to go all the way by nixifying your whole neovim config or just use dotfiles and manage dependencies separately.
-Well, not anymore!
+Keep Neovim configuration in Lua and declare Nix dependencies where you use them.
+Neonix replaces package references with store paths and adds their executables to
+Neovim's PATH. Home Manager owns the read-only environment at `~/.neonix`.
+Rebuilding does not run `nix profile` or reinstall packages one by one.
 
-Neonix helps you by checking `${pkgs.hello}/bin/hello` like paths in your Neovim configs, installing them into a SEPARATE profile and using them. Sort of like a special HomeManager module for Neovim.
+## Home Manager
 
-## How to use
-
-Let's say you have something like this in your nixos config folder:
-
-```
-- nvim/
-    - init.lua
-    - after/lsp/
-        - clangd.lua
-        - c3_lsp.lua
-- configuration.nix
-- user.nix
-```
-
-Neonix will automatically install clang/c3lsp in a new profile located at $HOME/neonix.
-
-```lua
-# clangd.lua
-return {
-  cmd = { '${pkgs.clang-tools}/bin/clangd' },
-}
-```
-
-```lua
-# c3_lsp.lua
-return {
-  cmd = { '${pkgs-unstable.c3lsp}/bin/c3lsp' },
-}
-```
+With a checkout at `./neonix` and your own configuration at `./nvim`, use this
+Home Manager module.
 
 ```nix
-# configuration.nix
-home-manager.users.myUser = import ./user.nix;
-```
-
-If you have home-manager installed, all you need to do is add the following (in your user's config):
-
-```nix
-# user.nix
-imports = [
-  (import (builtins.fetchTarball "https://github.com/SMFloris/neonix/archive/refs/heads/master.tar.gz"))
-];
-
-programs.neonix = {
-  enable = true;
-  packageSets = {
-    pkgs = pkgs;
-    pkgs-unstable = nixpkgs-unstable;
+{ pkgs, ... }: {
+  imports = [ ./neonix ];
+  programs.neonix = {
+    enable = true;
+    nvimConfigPath = ./nvim;
+    nvimPackage = pkgs.neovim-unwrapped;
+    extraPackages = [ pkgs.ripgrep ];
   };
-  nvimConfigPath = "./nvim";
-  nvimPackage = nixpkgs-unstable.neovim-unwrapped;
-};
+}
 ```
 
-After rebuilding with `nixos-rebuild switch` and launching neovim, you'll have your lsps available and not pollute the rest of your profiles or your machine.
+For example, in `nvim/after/lsp/clangd.lua` use
 
+```lua
+return { cmd = { '${pkgs.clang-tools}/bin/clangd' } }
+```
+
+You can also put one reference per line in `nvim/.packages`, use
+`ensureInstalled = [ "pkgs.nil" ];`, or supply extra package sets through
+`packageSets = { inherit pkgs; unstable = unstablePkgs; };`. Nested attributes
+such as `${pkgs.python3Packages.black}` work. Use `$${pkgs.hello}` to write a
+literal reference. Unknown roots are preserved.
+
+Neonix scans text by suffix (`textExtensions`), including comments. It copies
+other regular files verbatim and rejects symlinks. Use `excludeNames` to skip
+files or subdirectories. Keep secrets out of the config directory as the Nix
+store is readable by other users. Configure a writable lockfile in your plugin
+manager if it updates one. The generated config reserves `plugin/neonix.lua`
+and `lua/neonix/health.lua` for diagnostics.
+
+## Inspect the environment
+
+- `:checkhealth neonix` checks packages and executable resolution.
+- `:NeonixPackages` lists references, versions and source locations.
+- `:NeonixWhy black` filters by package name or store path.
+
+The editor exports `NEONIX_PROFILE` and `NEONIX_STATE`. npm uses
+`$XDG_STATE_HOME/neonix/npm` (normally `~/.local/state/neonix/npm`).
+Set `impureNpmPackage = null;` to disable the npm wrapper. Cargo, Composer,
+NuGet and LuaRocks wrappers are opt-in through the corresponding
+`impure…Package` options. Nix tools take precedence over writable installs.
+
+## Upgrading
+
+If `~/.neonix` already points to a mutable Nix profile, back up that link
+before the first switch so Home Manager can create its own link. Declare any
+additional tools in your configuration and verify them with `:checkhealth neonix`.
+
+## Tests
+
+Run `bash test.sh` with `<nixpkgs>` available. Tests use a temporary home
+and exercise the generated environment, wrappers and config.

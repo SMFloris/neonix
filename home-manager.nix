@@ -1,13 +1,16 @@
-{ config, lib, pkgs, ... }:
-
-let
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}: let
   inherit (lib) mkEnableOption mkIf mkOption mkDefault types;
 
   cfg = config.programs.neonix;
 
   neonix = import ./neonix.nix {
     inherit pkgs lib;
-    packageSets = cfg.packageSets;
+    inherit (cfg) packageSets extraPackages textExtensions excludeNames;
     ensureInstalled = cfg.ensureInstalled;
     nvimPackage = cfg.nvimPackage;
     nvimConfigPath = cfg.nvimConfigPath;
@@ -18,23 +21,37 @@ let
     impureComposerPackage = cfg.impureComposerPackage;
     impureLuaRocksPackage = cfg.impureLuaRocksPackage;
   };
-in
-{
+in {
   options.programs.neonix = {
     enable = mkEnableOption "Neonix Neovim wrapper";
 
     packageSets = mkOption {
       type = types.attrsOf types.raw;
-      default = { pkgs = pkgs; };
+      default = {pkgs = pkgs;};
       description = "Package sets available for \$\{...\} interpolation inside the nvim config.";
     };
 
     ensureInstalled = mkOption {
       type = types.listOf types.str;
-      default = [ "pkgs.hello" ];
+      default = [];
       description = "Extra package references to install into the Neonix profile.";
     };
 
+    extraPackages = mkOption {
+      type = types.listOf types.package;
+      default = [];
+      description = "Additional packages on Neovim's PATH.";
+    };
+    textExtensions = mkOption {
+      type = types.listOf types.str;
+      default = [".lua" ".vim" ".json" ".toml" ".yaml" ".yml" ".fnl" ".scm" ".packages"];
+      description = "File suffixes to scan and rewrite. Other files are copied verbatim.";
+    };
+    excludeNames = mkOption {
+      type = types.listOf types.str;
+      default = [".git" ".cache" "node_modules"];
+      description = "File and directory names ignored at every level.";
+    };
     nvimPackage = mkOption {
       type = types.package;
       default = pkgs.neovim;
@@ -43,14 +60,13 @@ in
 
     nvimConfigPath = mkOption {
       type = types.path;
-      default = ./nvim;
       description = "Path to the source nvim config directory.";
     };
 
     nvimProfileName = mkOption {
       type = types.str;
       default = "neonix";
-      description = "Profile name used for Neonix state and nix profile installation.";
+      description = "Name for the writable state directory and read-only environment link.";
     };
 
     impureNpmPackage = mkOption {
@@ -80,7 +96,7 @@ in
     impureLuaRocksPackage = mkOption {
       type = types.nullOr types.package;
       default = null;
-      description = "Reserved for LuaRocks support.";
+      description = "Wrap LuaRocks with a per-profile tree.";
     };
 
     enableVimAlias = mkOption {
@@ -99,14 +115,13 @@ in
   config = mkIf cfg.enable {
     programs.neovim = {
       enable = mkDefault true;
+      sideloadInitLua = mkDefault true;
       package = mkDefault neonix.nvim-wrapped;
       vimAlias = mkDefault cfg.enableVimAlias;
       withNodeJs = mkDefault cfg.enableNodeJs;
     };
 
-    home.file.".config/nvim".source = neonix.nvim-config;
-
-    home.activation.neonix =
-      lib.hm.dag.entryAfter [ "writeBoundary" ] neonix.nvim-activation;
+    xdg.configFile."nvim".source = neonix.nvim-config;
+    home.file.".${cfg.nvimProfileName}".source = neonix.nvim-env;
   };
 }
