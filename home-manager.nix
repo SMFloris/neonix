@@ -8,22 +8,50 @@
 
   cfg = config.programs.neonix;
 
+  managerOptions = name: {
+    enable = mkEnableOption "Neonix support for ${name}";
+    package = mkOption {
+      type = types.nullOr types.package;
+      default = null;
+      description = "Override the default ${name} package.";
+    };
+  };
+
   neonix = import ./neonix.nix {
     inherit pkgs lib;
-    inherit (cfg) packageSets extraPackages textExtensions excludeNames;
-    ensureInstalled = cfg.ensureInstalled;
-    nvimPackage = cfg.nvimPackage;
-    nvimConfigPath = cfg.nvimConfigPath;
-    nvimProfileName = cfg.nvimProfileName;
-    impureNpmPackage = cfg.impureNpmPackage;
-    impureCargoPackage = cfg.impureCargoPackage;
-    impureNugetPackage = cfg.impureNugetPackage;
-    impureComposerPackage = cfg.impureComposerPackage;
-    impureLuaRocksPackage = cfg.impureLuaRocksPackage;
+    stateHome = config.xdg.stateHome;
+    inherit
+      (cfg)
+      package
+      configPath
+      packageSets
+      extraPackages
+      packageManagers
+      healthCheck
+      ensureInstalled
+      nvimProfileName
+      textExtensions
+      excludeNames
+      ;
   };
 in {
   options.programs.neonix = {
     enable = mkEnableOption "Neonix Neovim wrapper";
+
+    package = mkOption {
+      type = types.package;
+      default = pkgs.neovim-unwrapped;
+      description = "Base Neovim package to wrap.";
+    };
+
+    configPath = mkOption {
+      type = types.path;
+      description = "Directory containing your Neovim configuration.";
+    };
+
+    packageManagers = lib.genAttrs ["npm" "cargo" "composer" "nuget" "luarocks"] managerOptions;
+
+    healthCheck.enable = mkEnableOption "the :checkhealth neonix provider" // {default = true;};
 
     packageSets = mkOption {
       type = types.attrsOf types.raw;
@@ -52,51 +80,11 @@ in {
       default = [".git" ".cache" "node_modules"];
       description = "File and directory names ignored at every level.";
     };
-    nvimPackage = mkOption {
-      type = types.package;
-      default = pkgs.neovim;
-      description = "Base Neovim package to wrap.";
-    };
-
-    nvimConfigPath = mkOption {
-      type = types.path;
-      description = "Path to the source nvim config directory.";
-    };
 
     nvimProfileName = mkOption {
       type = types.str;
       default = "neonix";
       description = "Name for the writable state directory and read-only environment link.";
-    };
-
-    impureNpmPackage = mkOption {
-      type = types.nullOr types.package;
-      default = pkgs.nodejs;
-      description = "Enable wrapped npm with a per-profile prefix.";
-    };
-
-    impureCargoPackage = mkOption {
-      type = types.nullOr types.package;
-      default = null;
-      description = "Enable wrapped cargo with per-profile CARGO_HOME/RUSTUP_HOME.";
-    };
-
-    impureNugetPackage = mkOption {
-      type = types.nullOr types.package;
-      default = null;
-      description = "Enable wrapped nuget with a per-profile package directory.";
-    };
-
-    impureComposerPackage = mkOption {
-      type = types.nullOr types.package;
-      default = null;
-      description = "Enable wrapped composer with a per-profile COMPOSER_HOME.";
-    };
-
-    impureLuaRocksPackage = mkOption {
-      type = types.nullOr types.package;
-      default = null;
-      description = "Wrap LuaRocks with a per-profile tree.";
     };
 
     enableVimAlias = mkOption {
@@ -120,6 +108,12 @@ in {
       vimAlias = mkDefault cfg.enableVimAlias;
       withNodeJs = mkDefault cfg.enableNodeJs;
     };
+
+    home.activation.neonixTools =
+      mkIf (neonix.installer != null)
+      (lib.hm.dag.entryBetween ["linkGeneration"] ["writeBoundary"] ''
+        run ${neonix.installer}
+      '');
 
     xdg.configFile."nvim".source = neonix.nvim-config;
     home.file.".${cfg.nvimProfileName}".source = neonix.nvim-env;
