@@ -1,30 +1,109 @@
 # Neonix
 
-Keep Neovim configuration in Lua and declare Nix dependencies where you use them.
-Neonix replaces package references with store paths and adds their executables to
-Neovim's PATH. Home Manager owns the read-only environment at `~/.neonix`.
-Rebuilding does not run `nix profile` or reinstall packages one by one.
+Declare tools in your Neovim config. Neonix resolves Nix and npm references,
+puts executables on Neovim's PATH, and installs missing tools through Home Manager.
 
-## Home Manager
+## Quick start
 
-With a checkout at `./neonix` and your own configuration at `./nvim`, use this
-Home Manager module.
+### 1. Install from GitHub
+
+Run these commands in the directory containing `home.nix`. If you use flakes,
+see the alternative below before cloning.
+
+```sh
+git clone https://github.com/SMFloris/neonix.git
+mkdir -p nvim
+```
+
+Move any existing `~/.config/nvim` files into `./nvim` before switching. Home
+Manager links the generated config to `~/.config/nvim`. Keep secrets out of
+the source directory because Nix copies it to the store.
+
+Merge this into `home.nix`. The example uses npm for TypeScript support.
 
 ```nix
-{ pkgs, ... }: {
+{
   imports = [ ./neonix ];
+
   programs.neonix = {
     enable = true;
-    nvimConfigPath = ./nvim;
-    nvimPackage = pkgs.neovim-unwrapped;
-    extraPackages = [ pkgs.ripgrep ];
+    configPath = ./nvim;
+    packageManagers.npm.enable = true;
   };
 }
 ```
 
-## Language servers
+<details>
+<summary>Using flakes? Import Neonix directly from GitHub</summary>
 
-List servers and formatters in `nvim/.packages`, one reference per line.
+Skip the clone and add this input to `flake.nix`.
+
+```nix
+inputs.neonix = {
+  url = "github:SMFloris/neonix";
+  flake = false;
+};
+```
+
+Include `neonix` in your `outputs` arguments and add the module to your
+Home Manager configuration. Omit `imports = [ ./neonix ];` from `home.nix`.
+
+```nix
+modules = [ (neonix + "/home-manager.nix") ./home.nix ];
+```
+
+Track your `nvim/` files in Git and commit `flake.lock` to pin the revision.
+
+</details>
+
+### 2. Add an npm language server
+
+Put one reference per line in `nvim/.packages`. Use `${npm.package}` for
+a regular package, `${npm.@scope/package}` for a scoped one, or append
+`@version` to pin an exact version.
+
+```text
+${npm.prettier}
+${npm.@vtsls/language-server}
+${pkgs.ripgrep}
+```
+
+In `nvim/init.lua`, enable the TypeScript server with Neovim 0.11+.
+
+```lua
+vim.lsp.config('vtsls', {
+  cmd = { 'vtsls', '--stdio' },
+  filetypes = { 'typescript', 'typescriptreact', 'javascript', 'javascriptreact' },
+  root_markers = { 'tsconfig.json', 'package.json', '.git' },
+})
+vim.lsp.enable('vtsls')
+```
+
+You can also declare a package directly in Lua. For example, replace the
+`cmd` line above with the following and remove the vtsls line from `.packages`.
+
+```lua
+cmd = { '${npm.@vtsls/language-server}/bin/vtsls', '--stdio' },
+```
+
+The reference expands to Neonix's npm prefix, normally
+`~/.local/state/neonix/npm`. To pin Prettier, use `${npm.prettier@3.5.3}`.
+
+### 3. Apply and verify
+
+```sh
+home-manager switch
+nvim example.ts
+```
+
+For flakes, use your usual `home-manager switch --flake` command. With Home
+Manager integrated into NixOS, rebuild the system instead.
+In Neovim, run `:checkhealth neonix` to verify the tools and
+`:checkhealth vim.lsp` to check that vtsls attached.
+
+## More language servers
+
+Add Nix packages to `nvim/.packages`, one reference per line.
 
 ```text
 ${pkgs.pyright}
@@ -50,37 +129,48 @@ vim.lsp.config('clangd', { cmd = { '${pkgs.clang-tools}/bin/clangd' } })
 vim.lsp.enable('clangd')
 ```
 
-Use `ensureInstalled = [ "pkgs.nil" ];` for extra tools or supply additional
-package sets with `packageSets = { inherit pkgs; unstable = unstablePkgs; };`.
-Nested attributes such as `${pkgs.python3Packages.black}` work. Use
-`$${pkgs.hello}` to write a literal reference. Unknown roots are preserved.
+## Home Manager options
 
-Neonix scans text by suffix (`textExtensions`), including comments. It copies
-other regular files verbatim and rejects symlinks. Use `excludeNames` to skip
-files or subdirectories. Keep secrets out of the config directory as the Nix
-store is readable by other users. Configure a writable lockfile in your plugin
-manager if it updates one. The generated config reserves `plugin/neonix.lua`
-and `lua/neonix/health.lua` for diagnostics.
+Only `enable` and `configPath` are required. Add these options inside
+`programs.neonix` as needed. For `${unstable.gopls}`, pass an imported
+`nixpkgs-unstable` package set to your module.
 
-## Inspect the environment
+```nix
+package = pkgs.neovim-unwrapped;
+packageSets = { inherit pkgs; unstable = nixpkgs-unstable; };
+extraPackages = with pkgs; [ ripgrep fd tree-sitter (callPackage ./my-tool.nix {}) ];
+healthCheck.enable = true;
+```
 
-- `:checkhealth neonix` checks packages and executable resolution.
-- `:NeonixPackages` lists references, versions and source locations.
-- `:NeonixWhy black` filters by package name or store path.
+`extraPackages` accepts Nix derivations directly. Neonix scans comments too.
+Write `$${pkgs.hello}` to keep a literal reference.
 
-The editor exports `NEONIX_PROFILE` and `NEONIX_STATE`. npm uses
-`$XDG_STATE_HOME/neonix/npm` (normally `~/.local/state/neonix/npm`).
-Set `impureNpmPackage = null;` to disable the npm wrapper. Cargo, Composer,
-NuGet and LuaRocks wrappers are opt-in through the corresponding
-`impure…Package` options. Nix tools take precedence over writable installs.
+## Package managers
 
-## Upgrading
+Managers are off by default. Enable each with `packageManagers.<name>.enable`.
+References expand to the manager's shared directory under `~/.local/state/neonix`.
 
-If `~/.neonix` already points to a mutable Nix profile, back up that link
-before the first switch so Home Manager can create its own link. Declare any
-additional tools in your configuration and verify them with `:checkhealth neonix`.
+| Reference | Example path inside that directory |
+| --- | --- |
+| `${npm.@vtsls/language-server@0.3.0}` | `bin/vtsls` |
+| `${cargo.ripgrep}` | `bin/rg` |
+| `${composer.phpstan/phpstan}` | `vendor/bin/phpstan` |
+| `${nuget.Newtonsoft.Json@13.0.3}` | `Newtonsoft.Json.13.0.3/` |
+| `${luarocks.luasocket}` | `share/lua/5.1/` |
 
-## Tests
+Removing a reference leaves the shared install in place. Only use trusted
+packages, since builds can run code. Open Neovim during installation to see progress.
 
-Run `bash test.sh` with `<nixpkgs>` available. Tests use a temporary home
-and exercise the generated environment, wrappers and config.
+## Inspect and update
+
+Reapply Home Manager after changing declarations. Restart running language
+servers after updating their binaries.
+
+- `:NeonixUpdate` updates only unpinned references from enabled managers in the
+  background. It skips Nix packages and manual installs.
+- `:checkhealth neonix` warns about disabled managers and checks installed tools.
+- `:NeonixPackages` lists packages and versions.
+- `:NeonixWhy prettier` shows where a tool was declared.
+
+Set `healthCheck.enable = false;` to disable the health provider. The other
+commands still work.
